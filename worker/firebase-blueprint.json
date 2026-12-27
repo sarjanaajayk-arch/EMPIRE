@@ -1,0 +1,433 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Canonical Firebase Auth UID-based identity record shared by Style Expert and Salon Partner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roles": { "type": "array", "description": "Server-managed RBAC roles (worker, owner, manager, admin)." },
+        "activeApp": { "type": "string", "enum": ["style_expert", "salon_partner"] },
+        "phoneE164Hash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "phoneVerified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "suspended", "deletion_pending", "deleted"] },
+        "unreadNotificationCount": { "type": "integer" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "roles", "phoneVerified", "status", "unreadNotificationCount", "createdAt", "updatedAt"]
+    },
+    "PhoneRegistryEntry": {
+      "title": "PhoneRegistryEntry",
+      "description": "Server-only HMAC-hashed E.164 phone uniqueness mapping.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "WorkerProfile": {
+      "title": "WorkerProfile",
+      "description": "Owner-private full worker profile supporting partial onboarding drafts.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "age": { "type": "integer" },
+        "experienceYears": { "type": "number" },
+        "currentArea": { "type": "string", "maxLength": 200 },
+        "photoUrl": { "type": "string", "maxLength": 1000 },
+        "photoStoragePath": { "type": "string", "maxLength": 300 },
+        "skills": { "type": "array" },
+        "skillsNormalized": { "type": "array" },
+        "preferredJobTypes": { "type": "array" },
+        "openToUrgent": { "type": "boolean" },
+        "preferredHours": { "type": "object" },
+        "certifications": { "type": "array" },
+        "primaryLocation": { "type": "object" },
+        "primaryGeohash": { "type": "string", "maxLength": 12 },
+        "primaryAddress": { "type": "string", "maxLength": 300 },
+        "radiusKm": { "type": "number" },
+        "workZones": { "type": "array" },
+        "preferredAreas": { "type": "array" },
+        "availabilityActive": { "type": "boolean" },
+        "onboardingCompleted": { "type": "boolean" },
+        "onboardingStep": { "type": "integer" },
+        "completedSteps": { "type": "array" },
+        "profileSchemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerId", "onboardingCompleted", "onboardingStep", "completedSteps", "availabilityActive", "createdAt", "updatedAt"]
+    },
+    "WorkerDiscovery": {
+      "title": "WorkerDiscovery",
+      "description": "Server-projected salon-discoverable worker card with fuzzed coarse location and zero PII.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoUrl": { "type": "string", "maxLength": 1000 },
+        "experienceYears": { "type": "number" },
+        "skills": { "type": "array" },
+        "skillsNormalized": { "type": "array" },
+        "certificationCount": { "type": "integer" },
+        "preferredJobTypes": { "type": "array" },
+        "openToUrgent": { "type": "boolean" },
+        "preferredStartMinutes24": { "type": "integer" },
+        "preferredEndMinutes24": { "type": "integer" },
+        "area": { "type": "string", "maxLength": 120 },
+        "preferredAreasNormalized": { "type": "array" },
+        "approxLocation": { "type": "object" },
+        "geohash": { "type": "string", "maxLength": 12 },
+        "cellPrecision": { "type": "integer", "description": "Coarse geohash precision (default 6)." },
+        "radiusKm": { "type": "number" },
+        "availabilityActive": { "type": "boolean" },
+        "availabilityWorkType": { "type": "string", "enum": ["urgent", "standard", "any"] },
+        "availabilityExpiresAt": { "type": "string", "format": "date-time" },
+        "discoverable": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerId", "discoverable", "availabilityActive", "updatedAt"]
+    },
+    "PrivateContact": {
+      "title": "PrivateContact",
+      "description": "Strictly isolated contact document (workerPrivateContacts, salonPrivateContacts, jobPrivateContacts).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "salonId": { "type": "string", "maxLength": 128 },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "workerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "phoneNumber": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\+[1-9][0-9]{7,14}$" },
+        "whatsappNumber": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\+[1-9][0-9]{7,14}$" },
+        "smsNumber": { "type": "string", "minLength": 8, "maxLength": 20, "pattern": "^\\+[1-9][0-9]{7,14}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phoneNumber", "updatedAt"]
+    },
+    "WorkerSettings": {
+      "title": "WorkerSettings",
+      "description": "Worker notification, sound, privacy, and explicit analytics consent settings.",
+      "type": "object",
+      "properties": {
+        "jobAlerts": { "type": "boolean" },
+        "notificationSounds": { "type": "boolean" },
+        "selectedChime": { "type": "string", "enum": ["match_alert", "deal_chord", "soft_ping"] },
+        "showOnlineStatus": { "type": "boolean" },
+        "shareAnalytics": { "type": "boolean" },
+        "locationAccess": { "type": "boolean" },
+        "pushNotifications": { "type": "boolean" },
+        "smartMatchEngine": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobAlerts", "notificationSounds", "selectedChime", "showOnlineStatus", "shareAnalytics", "locationAccess", "pushNotifications", "smartMatchEngine", "updatedAt"]
+    },
+    "Salon": {
+      "title": "Salon",
+      "description": "Salon branch profile supporting multi-branch owners.",
+      "type": "object",
+      "properties": {
+        "salonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salonName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "branchLabel": { "type": "string", "maxLength": 100 },
+        "ownerDisplayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "area": { "type": "string", "maxLength": 120 },
+        "areaNormalized": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "location": { "type": "object" },
+        "geohash": { "type": "string", "maxLength": 12 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "galleryUrls": { "type": "array" },
+        "workingHours": { "type": "object" },
+        "workingHoursLabel": { "type": "string", "maxLength": 80 },
+        "services": { "type": "array" },
+        "about": { "type": "string", "maxLength": 1500 },
+        "verifiedBusiness": { "type": "boolean" },
+        "activeJobsCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "paused", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["salonId", "ownerId", "salonName", "ownerDisplayName", "area", "verifiedBusiness", "activeJobsCount", "status", "createdAt", "updatedAt"]
+    },
+    "SalonMember": {
+      "title": "SalonMember",
+      "description": "Branch-scoped membership controlling owner/manager write access.",
+      "type": "object",
+      "properties": {
+        "salonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberRole": { "type": "string", "enum": ["owner", "manager", "recruiter"] },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["salonId", "uid", "memberRole", "status", "createdAt"]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "Public/authenticated job posting with numeric urgencyRank and no internal pay factor or phone numbers.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salonName": { "type": "string", "maxLength": 120 },
+        "salonImageUrl": { "type": "string", "maxLength": 1000 },
+        "verifiedBusiness": { "type": "boolean" },
+        "roleTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "urgency": { "type": "string", "enum": ["normal", "emergency"] },
+        "urgencyRank": { "type": "integer", "description": "2 = emergency, 1 = normal (numeric sort avoids alphabetical error)." },
+        "employmentType": { "type": "string", "enum": ["temporary", "permanent"] },
+        "requiredSkills": { "type": "array" },
+        "requiredSkillsNormalized": { "type": "array" },
+        "minExperienceYears": { "type": "number" },
+        "maxExperienceYears": { "type": "number" },
+        "shiftStartTime": { "type": "string", "maxLength": 10 },
+        "shiftEndTime": { "type": "string", "maxLength": 10 },
+        "shiftStartMinutes24": { "type": "integer" },
+        "shiftEndMinutes24": { "type": "integer" },
+        "location": { "type": "object" },
+        "geohash": { "type": "string", "maxLength": 12 },
+        "area": { "type": "string", "maxLength": 120 },
+        "areaNormalized": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "paused", "filled", "expired", "closed"] },
+        "positionsNeeded": { "type": "integer" },
+        "postedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "salonId", "ownerId", "roleTitle", "urgency", "urgencyRank", "employmentType", "status", "positionsNeeded", "postedAt", "expiresAt", "updatedAt"]
+    },
+    "JobInternal": {
+      "title": "JobInternal",
+      "description": "Server-only internal matching weights and pay factors. Never exposed to clients.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "internalHourlyPayFactor": { "type": "number" },
+        "matchingWeightOverrides": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "internalHourlyPayFactor", "updatedAt"]
+    },
+    "CounterShard": {
+      "title": "CounterShard",
+      "description": "Distributed sharded counter preventing write contention on popular jobs.",
+      "type": "object",
+      "properties": {
+        "count": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["count", "updatedAt"]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "Marketplace application with unified status enum and collision-safe deterministic ID.",
+      "type": "object",
+      "properties": {
+        "applicationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salonName": { "type": "string", "maxLength": 120 },
+        "roleTitle": { "type": "string", "maxLength": 160 },
+        "area": { "type": "string", "maxLength": 120 },
+        "urgency": { "type": "string", "enum": ["normal", "emergency"] },
+        "employmentType": { "type": "string", "enum": ["temporary", "permanent"] },
+        "status": { "type": "string", "enum": ["applied", "viewed", "shortlisted", "accepted", "rejected", "withdrawn", "expired", "closed"] },
+        "contactUnlocked": { "type": "boolean" },
+        "contactGrantId": { "type": "string", "maxLength": 128 },
+        "attemptCount": { "type": "integer" },
+        "statusChangedBy": { "type": "string", "enum": ["worker", "owner", "system"] },
+        "appliedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["applicationId", "jobId", "workerId", "salonId", "ownerId", "status", "contactUnlocked", "attemptCount", "appliedAt", "updatedAt"]
+    },
+    "ContactAuthorization": {
+      "title": "ContactAuthorization",
+      "description": "Server-issued, revocable capability grant gating private contact retrieval.",
+      "type": "object",
+      "properties": {
+        "grantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "salonId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "applicationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "direction": { "type": "string", "enum": ["mutual", "worker_to_salon", "salon_to_worker"] },
+        "status": { "type": "string", "enum": ["active", "revoked", "expired"] },
+        "workerRevealed": { "type": "boolean" },
+        "ownerRevealed": { "type": "boolean" },
+        "revokeReason": { "type": "string", "maxLength": 60 },
+        "grantedAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["grantId", "workerId", "ownerId", "salonId", "jobId", "applicationId", "direction", "status", "workerRevealed", "ownerRevealed", "grantedAt"]
+    },
+    "SavedJob": {
+      "title": "SavedJob",
+      "description": "Normalized bookmark record with collision-safe composite ID.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerId", "jobId", "savedAt"]
+    },
+    "SavedSalon": {
+      "title": "SavedSalon",
+      "description": "Normalized saved salon profile record with collision-safe composite ID.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workerId", "salonId", "ownerId", "savedAt"]
+    },
+    "ContactLog": {
+      "title": "ContactLog",
+      "description": "Immutable call/SMS/WhatsApp audit log created strictly by backend.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 128 },
+        "workerId": { "type": "string", "maxLength": 128 },
+        "applicationId": { "type": "string", "maxLength": 128 },
+        "grantId": { "type": "string", "maxLength": 128 },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "salonId": { "type": "string", "maxLength": 128 },
+        "salonName": { "type": "string", "maxLength": 120 },
+        "roleTitle": { "type": "string", "maxLength": 160 },
+        "channel": { "type": "string", "enum": ["call", "sms", "whatsapp"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "workerId", "applicationId", "grantId", "jobId", "salonId", "channel", "createdAt"]
+    },
+    "AvailabilityBroadcast": {
+      "title": "AvailabilityBroadcast",
+      "description": "Single live availability card per worker with coarse privacy-fuzzed location.",
+      "type": "object",
+      "properties": {
+        "broadcastId": { "type": "string", "maxLength": 128 },
+        "workerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "paused", "expired"] },
+        "workType": { "type": "string", "enum": ["urgent", "standard", "any"] },
+        "selectedSkills": { "type": "array" },
+        "skillsNormalized": { "type": "array" },
+        "shiftWindow": { "type": "object" },
+        "approxLocation": { "type": "object" },
+        "geohash": { "type": "string", "maxLength": 12 },
+        "address": { "type": "string", "maxLength": 200 },
+        "preferredAreas": { "type": "array" },
+        "preferredAreasNormalized": { "type": "array" },
+        "radiusKm": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "matchedSalonCount": { "type": "integer" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["broadcastId", "workerId", "status", "workType", "selectedSkills", "shiftWindow", "preferredAreas", "radiusKm", "matchedSalonCount", "startedAt", "expiresAt", "updatedAt"]
+    },
+    "DeviceToken": {
+      "title": "DeviceToken",
+      "description": "FCM push notification registration token per device.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string", "minLength": 10, "maxLength": 4096 },
+        "platform": { "type": "string", "enum": ["web", "android", "ios"] },
+        "appId": { "type": "string", "enum": ["style_expert", "salon_partner"] },
+        "enabled": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["token", "platform", "appId", "enabled", "lastSeenAt", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Per-user notification inbox item.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "enum": ["application", "match", "availability", "system"] },
+        "read": { "type": "boolean" },
+        "relatedJobId": { "type": "string", "maxLength": 128 },
+        "relatedRoute": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "title", "message", "type", "read", "createdAt"]
+    },
+    "HistoryEntry": {
+      "title": "HistoryEntry",
+      "description": "Immutable activity history entry.",
+      "type": "object",
+      "properties": {
+        "historyId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["applied", "withdrawn", "expired", "shortlisted", "accepted", "availability", "contact", "closed"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "area": { "type": "string", "maxLength": 120 },
+        "statusLabel": { "type": "string", "maxLength": 40 },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["historyId", "type", "title", "subtitle", "statusLabel", "timestamp"]
+    },
+    "SkillCatalogItem": {
+      "title": "SkillCatalogItem",
+      "description": "Shared predefined beauty skill taxonomy.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9_]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["slug", "label", "category", "sortOrder", "active"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "Canonical user identity & RBAC." },
+    "/users/{uid}/deviceTokens/{tokenId}": { "schema": { "$ref": "#/entities/DeviceToken" }, "description": "FCM push tokens." },
+    "/users/{uid}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "In-app notifications." },
+    "/users/{uid}/history/{historyId}": { "schema": { "$ref": "#/entities/HistoryEntry" }, "description": "Immutable activity history." },
+    "/phoneRegistry/{phoneHash}": { "schema": { "$ref": "#/entities/PhoneRegistryEntry" }, "description": "Server-only phone uniqueness index." },
+    "/workerProfiles/{workerId}": { "schema": { "$ref": "#/entities/WorkerProfile" }, "description": "Private full worker profile." },
+    "/workerDiscovery/{workerId}": { "schema": { "$ref": "#/entities/WorkerDiscovery" }, "description": "Server-projected salon discovery card." },
+    "/workerPrivateContacts/{workerId}": { "schema": { "$ref": "#/entities/PrivateContact" }, "description": "Restricted worker contacts." },
+    "/workerSettings/{workerId}": { "schema": { "$ref": "#/entities/WorkerSettings" }, "description": "Worker settings & explicit consent." },
+    "/salons/{salonId}": { "schema": { "$ref": "#/entities/Salon" }, "description": "Salon branch profiles." },
+    "/salonMembers/{memberId}": { "schema": { "$ref": "#/entities/SalonMember" }, "description": "Branch membership RBAC." },
+    "/salonPrivateContacts/{salonId}": { "schema": { "$ref": "#/entities/PrivateContact" }, "description": "Restricted salon contacts." },
+    "/jobs/{jobId}": { "schema": { "$ref": "#/entities/Job" }, "description": "Authenticated job postings." },
+    "/jobInternal/{jobId}": { "schema": { "$ref": "#/entities/JobInternal" }, "description": "Server-only matching weights." },
+    "/jobPrivateContacts/{jobId}": { "schema": { "$ref": "#/entities/PrivateContact" }, "description": "Restricted per-job contact info." },
+    "/jobCounters/{jobId}/shards/{shardId}": { "schema": { "$ref": "#/entities/CounterShard" }, "description": "Sharded application counters." },
+    "/applications/{applicationId}": { "schema": { "$ref": "#/entities/Application" }, "description": "Job applications with lifecycle." },
+    "/contactAuthorizations/{grantId}": { "schema": { "$ref": "#/entities/ContactAuthorization" }, "description": "Server-issued contact grants." },
+    "/savedJobs/{savedJobId}": { "schema": { "$ref": "#/entities/SavedJob" }, "description": "Worker saved job bookmarks." },
+    "/savedSalons/{savedSalonId}": { "schema": { "$ref": "#/entities/SavedSalon" }, "description": "Worker saved salon profile bookmarks." },
+    "/contactLogs/{logId}": { "schema": { "$ref": "#/entities/ContactLog" }, "description": "Immutable contact audit logs." },
+    "/availabilityBroadcasts/{workerId}": { "schema": { "$ref": "#/entities/AvailabilityBroadcast" }, "description": "Live worker availability card." },
+    "/skillsCatalog/{skillSlug}": { "schema": { "$ref": "#/entities/SkillCatalogItem" }, "description": "Shared canonical skills catalog." },
+    "/test/connection": { "schema": { "type": "object" }, "description": "Read-only client startup connectivity probe." }
+  }
+}

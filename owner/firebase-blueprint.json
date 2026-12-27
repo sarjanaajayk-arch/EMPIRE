@@ -1,0 +1,308 @@
+{
+  "entities": {
+    "Owner": {
+      "title": "Owner",
+      "description": "Salon owner profile and identity (owner-only platform).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarData": { "type": "string", "maxLength": 250000 },
+        "role": { "type": "string", "enum": ["owner"] },
+        "onboardingComplete": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "fullName", "avatarData", "role", "onboardingComplete", "createdAt", "updatedAt"]
+    },
+    "OwnerPrivateContact": {
+      "title": "OwnerPrivateContact",
+      "description": "Isolated PII contact details for a salon owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phoneNumber": { "type": "string", "maxLength": 20, "pattern": "^[0-9+\\-\\s]*$" },
+        "phoneCountryCode": { "type": "string", "maxLength": 8, "pattern": "^\\+[0-9]{1,5}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "phoneNumber", "phoneCountryCode", "updatedAt"]
+    },
+    "Salon": {
+      "title": "Salon",
+      "description": "Primary salon business profile owned by the authenticated owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "locationMode": { "type": "string", "enum": ["auto", "manual"] },
+        "openHour": { "type": "string", "maxLength": 2, "pattern": "^(0[1-9]|1[0-2])$" },
+        "openMinute": { "type": "string", "maxLength": 2, "pattern": "^[0-5][0-9]$" },
+        "openPeriod": { "type": "string", "enum": ["AM", "PM"] },
+        "closeHour": { "type": "string", "maxLength": 2, "pattern": "^(0[1-9]|1[0-2])$" },
+        "closeMinute": { "type": "string", "maxLength": 2, "pattern": "^[0-5][0-9]$" },
+        "closePeriod": { "type": "string", "enum": ["AM", "PM"] },
+        "services": { "type": "array" },
+        "photoCount": { "type": "number" },
+        "activeQuickHirePostId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "name", "address", "latitude", "longitude", "locationMode",
+        "openHour", "openMinute", "openPeriod", "closeHour", "closeMinute", "closePeriod",
+        "services", "photoCount", "createdAt", "updatedAt"
+      ]
+    },
+    "SalonPhoto": {
+      "title": "SalonPhoto",
+      "description": "Compressed gallery photo belonging to a salon (max 5).",
+      "type": "object",
+      "properties": {
+        "photoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "maxLength": 60 },
+        "dataUrl": { "type": "string", "minLength": 1, "maxLength": 300000 },
+        "orderIndex": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["photoId", "ownerId", "label", "dataUrl", "orderIndex", "createdAt"]
+    },
+    "QuickHirePost": {
+      "title": "QuickHirePost",
+      "description": "Quick Hire staffing requirement created by a salon owner.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salonId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salonName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "hireType": { "type": "string", "enum": ["temporary"] },
+        "workerCount": { "type": "number" },
+        "skills": { "type": "array" },
+        "radiusKm": { "type": "number" },
+        "minExperienceYears": { "type": "number" },
+        "maxExperienceYears": { "type": "number" },
+        "shiftStart": { "type": "string", "maxLength": 10 },
+        "shiftEnd": { "type": "string", "maxLength": 10 },
+        "minAge": { "type": "number" },
+        "maxAge": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "paused", "filled", "deactivated", "cancelled"] },
+        "cancelledAt": { "type": "string", "format": "date-time" },
+        "cancellationReason": { "type": "string", "enum": ["replaced_by_new_post", "owner_cancelled", "expired"] },
+        "replacedByPostId": { "type": "string", "maxLength": 128 },
+        "applicantsCount": { "type": "number" },
+        "callsCount": { "type": "number" },
+        "aiSummary": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "postId", "ownerId", "salonId", "salonName", "hireType", "workerCount",
+        "skills", "radiusKm", "minExperienceYears", "shiftStart", "shiftEnd",
+        "startDate", "endDate", "status", "applicantsCount", "callsCount",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "Applicant": {
+      "title": "Applicant",
+      "description": "Candidate tracking record attached to a Quick Hire post.",
+      "type": "object",
+      "properties": {
+        "applicantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "skills": { "type": "array" },
+        "experienceYears": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "phone": { "type": "string", "maxLength": 24 },
+        "availabilityNote": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["new", "shortlisted", "called", "hired", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "applicantId", "postId", "ownerId", "workerName", "skills",
+        "experienceYears", "distanceKm", "phone", "availabilityNote",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "SavedWorker": {
+      "title": "SavedWorker",
+      "description": "Professional saved by the owner for future Quick Hire outreach.",
+      "type": "object",
+      "properties": {
+        "savedId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "primarySkills": { "type": "array" },
+        "experienceYears": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "phone": { "type": "string", "maxLength": 24 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["savedId", "ownerId", "workerName", "primarySkills", "experienceYears", "distanceKm", "phone", "notes", "createdAt"]
+    },
+    "CallLog": {
+      "title": "CallLog",
+      "description": "Record of an outreach call placed by the salon owner.",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "maxLength": 128 },
+        "workerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "outcome": { "type": "string", "enum": ["connected", "no_answer", "scheduled", "hired"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callId", "ownerId", "postId", "workerName", "phone", "outcome", "notes", "createdAt"]
+    },
+    "AuditArchiveEntry": {
+      "title": "AuditArchiveEntry",
+      "description": "Immutable archive entry recording deleted, replaced, or deactivated Quick Hire posts.",
+      "type": "object",
+      "properties": {
+        "archiveId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "enum": ["created", "replaced", "deactivated", "deleted", "filled", "paused", "hired"] },
+        "entityType": { "type": "string", "maxLength": 40 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "snapshotSkills": { "type": "array" },
+        "snapshotRadiusKm": { "type": "number" },
+        "snapshotDates": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["archiveId", "ownerId", "action", "entityType", "entityId", "summary", "snapshotSkills", "snapshotRadiusKm", "snapshotDates", "createdAt"]
+    },
+    "OwnerNotification": {
+      "title": "OwnerNotification",
+      "description": "Activity notification scoped to a salon owner.",
+      "type": "object",
+      "properties": {
+        "notifId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notifId", "ownerId", "title", "message", "read", "createdAt"]
+    },
+    "OwnerSettings": {
+      "title": "OwnerSettings",
+      "description": "Quick Hire default preferences for an owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "defaultRadiusKm": { "type": "number" },
+        "defaultShiftStart": { "type": "string", "maxLength": 10 },
+        "defaultShiftEnd": { "type": "string", "maxLength": 10 },
+        "defaultSkills": { "type": "array" },
+        "autoArchiveReplaced": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "defaultRadiusKm", "defaultShiftStart", "defaultShiftEnd", "defaultSkills", "autoArchiveReplaced", "updatedAt"]
+    },
+    "AvailableWorker": {
+      "title": "AvailableWorker",
+      "description": "Free/available salon professional discoverable on the owner Home hub.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 300000 },
+        "skills": { "type": "array" },
+        "preferredAreas": { "type": "array" },
+        "experienceYears": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "phone": { "type": "string", "maxLength": 24, "pattern": "^[0-9+\\-\\s]*$" },
+        "availabilityStatus": { "type": "string", "enum": ["available", "busy"] },
+        "activeAvailabilityPostId": { "type": "string", "maxLength": 128 },
+        "activeAvailabilitySummary": { "type": "string", "maxLength": 240 },
+        "activeAvailabilityUpdatedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "workerId", "fullName", "photoUrl", "skills", "preferredAreas",
+        "experienceYears", "distanceKm", "phone", "availabilityStatus",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "WorkerAvailabilityPost": {
+      "title": "WorkerAvailabilityPost",
+      "description": "Worker availability broadcast post enforcing strictly one active post per worker.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "skills": { "type": "array" },
+        "preferredAreas": { "type": "array" },
+        "shiftStart": { "type": "string", "maxLength": 10 },
+        "shiftEnd": { "type": "string", "maxLength": 10 },
+        "availableDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 280 },
+        "status": { "type": "string", "enum": ["active", "cancelled", "closed"] },
+        "cancelledAt": { "type": "string", "format": "date-time" },
+        "cancellationReason": { "type": "string", "enum": ["replaced_by_new_post", "worker_cancelled"] },
+        "replacedByPostId": { "type": "string", "maxLength": 128 },
+        "responsesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "postId", "workerId", "fullName", "skills", "preferredAreas",
+        "shiftStart", "shiftEnd", "availableDate", "endDate", "note",
+        "status", "responsesCount", "createdAt", "updatedAt"
+      ]
+    },
+    "AvailabilityResponse": {
+      "title": "AvailabilityResponse",
+      "description": "Owner response bound strictly to a specific active worker availability post.",
+      "type": "object",
+      "properties": {
+        "responseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salonName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "responseType": { "type": "string", "enum": ["call_request", "shift_offer", "message"] },
+        "status": { "type": "string", "enum": ["sent", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "responseId", "postId", "workerId", "ownerId", "salonName",
+        "message", "responseType", "status", "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/owners/{ownerId}": { "schema": { "$ref": "#/entities/Owner" }, "description": "Owner public/identity doc." },
+    "/owners/{ownerId}/private/{docId}": { "schema": { "$ref": "#/entities/OwnerPrivateContact" }, "description": "Isolated PII contact doc." },
+    "/salons/{ownerId}": { "schema": { "$ref": "#/entities/Salon" }, "description": "Primary salon profile owned by ownerId." },
+    "/salons/{ownerId}/photos/{photoId}": { "schema": { "$ref": "#/entities/SalonPhoto" }, "description": "Salon gallery photos." },
+    "/quickHirePosts/{postId}": { "schema": { "$ref": "#/entities/QuickHirePost" }, "description": "Quick Hire staffing posts." },
+    "/quickHirePosts/{postId}/applicants/{applicantId}": { "schema": { "$ref": "#/entities/Applicant" }, "description": "Applicants scoped to a Quick Hire post." },
+    "/owners/{ownerId}/savedWorkers/{savedId}": { "schema": { "$ref": "#/entities/SavedWorker" }, "description": "Owner saved professionals." },
+    "/owners/{ownerId}/callLogs/{callId}": { "schema": { "$ref": "#/entities/CallLog" }, "description": "Owner outreach call logs." },
+    "/owners/{ownerId}/auditArchive/{archiveId}": { "schema": { "$ref": "#/entities/AuditArchiveEntry" }, "description": "Immutable Quick Hire audit archive." },
+    "/owners/{ownerId}/notifications/{notifId}": { "schema": { "$ref": "#/entities/OwnerNotification" }, "description": "Owner notifications." },
+    "/owners/{ownerId}/settings/{docId}": { "schema": { "$ref": "#/entities/OwnerSettings" }, "description": "Owner Quick Hire defaults." },
+    "/availableWorkers/{workerId}": { "schema": { "$ref": "#/entities/AvailableWorker" }, "description": "Free/available salon professionals and single active availability post pointer." },
+    "/workerAvailabilityPosts/{postId}": { "schema": { "$ref": "#/entities/WorkerAvailabilityPost" }, "description": "Worker availability posts history with strict one-active-post-per-worker enforcement." },
+    "/workerAvailabilityPosts/{postId}/responses/{responseId}": { "schema": { "$ref": "#/entities/AvailabilityResponse" }, "description": "Owner responses scoped strictly to an active availability post." }
+  }
+}

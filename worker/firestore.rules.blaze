@@ -1,0 +1,595 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ------------------------------------------------------------------------
+    // Global Default-Deny Safety Net (Pillar 4.1)
+    // ------------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // Hardened Global Helper Primitives (Phase 3)
+    // ------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidSafeUrl(url) {
+      return url is string && url.size() <= 1000 && (
+        url == '' || url.matches('^https://.*')
+      );
+    }
+
+    function isValidE164Phone(phone) {
+      return phone is string && phone.size() >= 8 && phone.size() <= 20 && phone.matches('^\\+[1-9][0-9]{7,14}$');
+    }
+
+    function isValidGeoPoint(gp) {
+      return gp is latlng || (
+        gp is map &&
+        gp.keys().hasAll(['lat', 'lng']) &&
+        gp.keys().hasOnly(['lat', 'lng']) &&
+        gp.lat is number && gp.lat >= -90 && gp.lat <= 90 &&
+        gp.lng is number && gp.lng >= -180 && gp.lng <= 180
+      );
+    }
+
+    function isValidStringItem(val) {
+      return val is string && val.size() >= 1 && val.size() <= 120;
+    }
+
+    // Firestore CEL has no loops; validate head, early entries, and tail element.
+    // Full element-by-element validation is enforced server-side in Cloud Functions.
+    function isValidStringList(val, maxSize) {
+      return val is list && val.size() <= maxSize && (
+        val.size() == 0 || (
+          isValidStringItem(val[0]) &&
+          isValidStringItem(val[val.size() - 1]) &&
+          (val.size() < 2 || isValidStringItem(val[1])) &&
+          (val.size() < 3 || isValidStringItem(val[2])) &&
+          (val.size() < 4 || isValidStringItem(val[3]))
+        )
+      );
+    }
+
+    function isValidWorkingHours(wh) {
+      return wh is map &&
+        wh.keys().hasAll(['openHour', 'openMinute', 'openPeriod', 'closeHour', 'closeMinute', 'closePeriod']) &&
+        wh.keys().hasOnly(['openHour', 'openMinute', 'openPeriod', 'closeHour', 'closeMinute', 'closePeriod', 'startMinutes24', 'endMinutes24']) &&
+        wh.openHour is int && wh.openHour >= 1 && wh.openHour <= 12 &&
+        wh.openMinute is int && wh.openMinute >= 0 && wh.openMinute <= 59 &&
+        wh.openPeriod in ['AM', 'PM'] &&
+        wh.closeHour is int && wh.closeHour >= 1 && wh.closeHour <= 12 &&
+        wh.closeMinute is int && wh.closeMinute >= 0 && wh.closeMinute <= 59 &&
+        wh.closePeriod in ['AM', 'PM'];
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isUserActive() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        userDoc().status == 'active';
+    }
+
+    function isSalonOwnerRole() {
+      return isUserActive() && (
+        'owner' in userDoc().roles || 'manager' in userDoc().roles || 'admin' in userDoc().roles
+      );
+    }
+
+    function isAdmin() {
+      return isUserActive() && 'admin' in userDoc().roles;
+    }
+
+    // ------------------------------------------------------------------------
+    // Validation Blueprints (Pillar 2 — Anti-Update-Gap)
+    // ------------------------------------------------------------------------
+    function isValidUserUpdate(data) {
+      return data.keys().hasAll(['uid', 'roles', 'phoneVerified', 'status', 'unreadNotificationCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'roles', 'activeApp', 'phoneE164Hash', 'phoneVerified', 'status', 'unreadNotificationCount', 'lastLoginAt', 'createdAt', 'updatedAt']) &&
+        data.uid == request.auth.uid &&
+        (!('activeApp' in data) || data.activeApp in ['style_expert', 'salon_partner']) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidWorkerProfileCreate(data, workerId) {
+      return data.keys().hasAll(['workerId', 'onboardingCompleted', 'onboardingStep', 'completedSteps', 'availabilityActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'workerId', 'fullName', 'age', 'experienceYears', 'currentArea',
+          'photoUrl', 'photoStoragePath', 'skills', 'skillsNormalized',
+          'preferredJobTypes', 'openToUrgent', 'preferredHours', 'certifications',
+          'primaryLocation', 'primaryGeohash', 'primaryAddress', 'radiusKm',
+          'workZones', 'preferredAreas', 'availabilityActive',
+          'onboardingCompleted', 'onboardingStep', 'completedSteps',
+          'profileSchemaVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workerId == workerId &&
+        data.workerId == request.auth.uid &&
+        data.onboardingCompleted == false &&
+        data.onboardingStep is int && data.onboardingStep >= 1 && data.onboardingStep <= 4 &&
+        data.completedSteps is list && data.completedSteps.size() <= 4 && data.completedSteps.hasOnly([1, 2, 3, 4]) &&
+        data.availabilityActive == false &&
+        isOptionalString(data, 'fullName', 120) &&
+        isOptionalString(data, 'currentArea', 200) &&
+        isOptionalString(data, 'primaryAddress', 300) &&
+        (!('age' in data) || data.age == null || (data.age is int && data.age >= 1 && data.age <= 100)) &&
+        (!('experienceYears' in data) || (data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears < 100 && (!('age' in data) || data.age == null || data.experienceYears < data.age))) &&
+        (!('photoUrl' in data) || isValidSafeUrl(data.photoUrl)) &&
+        (!('photoStoragePath' in data) || (data.photoStoragePath is string && data.photoStoragePath.size() <= 300 && (data.photoStoragePath == '' || data.photoStoragePath.matches('^workers/' + workerId + '/.*')))) &&
+        (!('skills' in data) || isValidStringList(data.skills, 50)) &&
+        (!('preferredJobTypes' in data) || (data.preferredJobTypes is list && data.preferredJobTypes.size() <= 2 && data.preferredJobTypes.hasOnly(['temporary', 'permanent']))) &&
+        (!('openToUrgent' in data) || data.openToUrgent is bool) &&
+        (!('preferredHours' in data) || isValidWorkingHours(data.preferredHours)) &&
+        (!('certifications' in data) || (data.certifications is list && data.certifications.size() == 0)) &&
+        (!('primaryLocation' in data) || isValidGeoPoint(data.primaryLocation)) &&
+        (!('radiusKm' in data) || (data.radiusKm is number && data.radiusKm >= 1 && data.radiusKm <= 20)) &&
+        (!('workZones' in data) || (data.workZones is list && data.workZones.size() <= 3)) &&
+        (!('preferredAreas' in data) || isValidStringList(data.preferredAreas, 15)) &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidWorkerProfileUpdate(data, workerId) {
+      return data.keys().hasAll(['workerId', 'onboardingCompleted', 'onboardingStep', 'completedSteps', 'availabilityActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'workerId', 'fullName', 'age', 'experienceYears', 'currentArea',
+          'photoUrl', 'photoStoragePath', 'skills', 'skillsNormalized',
+          'preferredJobTypes', 'openToUrgent', 'preferredHours', 'certifications',
+          'primaryLocation', 'primaryGeohash', 'primaryAddress', 'radiusKm',
+          'workZones', 'preferredAreas', 'availabilityActive',
+          'onboardingCompleted', 'onboardingStep', 'completedSteps',
+          'profileSchemaVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workerId == workerId &&
+        data.workerId == request.auth.uid &&
+        data.onboardingStep is int && data.onboardingStep >= 1 && data.onboardingStep <= 4 &&
+        data.completedSteps is list && data.completedSteps.size() <= 4 && data.completedSteps.hasOnly([1, 2, 3, 4]) &&
+        isOptionalString(data, 'fullName', 120) &&
+        isOptionalString(data, 'currentArea', 200) &&
+        isOptionalString(data, 'primaryAddress', 300) &&
+        (!('age' in data) || data.age == null || (data.age is int && data.age >= 1 && data.age <= 100)) &&
+        (!('experienceYears' in data) || (data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears < 100 && (!('age' in data) || data.age == null || data.experienceYears < data.age))) &&
+        (!('photoUrl' in data) || isValidSafeUrl(data.photoUrl)) &&
+        (!('photoStoragePath' in data) || (data.photoStoragePath is string && data.photoStoragePath.size() <= 300 && (data.photoStoragePath == '' || data.photoStoragePath.matches('^workers/' + workerId + '/.*')))) &&
+        (!('skills' in data) || isValidStringList(data.skills, 50)) &&
+        (!('preferredJobTypes' in data) || (data.preferredJobTypes is list && data.preferredJobTypes.size() <= 2 && data.preferredJobTypes.hasOnly(['temporary', 'permanent']))) &&
+        (!('openToUrgent' in data) || data.openToUrgent is bool) &&
+        (!('preferredHours' in data) || isValidWorkingHours(data.preferredHours)) &&
+        (!('primaryLocation' in data) || isValidGeoPoint(data.primaryLocation)) &&
+        (!('radiusKm' in data) || (data.radiusKm is number && data.radiusKm >= 1 && data.radiusKm <= 20)) &&
+        (!('workZones' in data) || (data.workZones is list && data.workZones.size() <= 3)) &&
+        (!('preferredAreas' in data) || isValidStringList(data.preferredAreas, 15)) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidWorkerSettings(data) {
+      return data.keys().hasAll([
+          'jobAlerts', 'notificationSounds', 'selectedChime',
+          'showOnlineStatus', 'shareAnalytics', 'locationAccess',
+          'pushNotifications', 'smartMatchEngine', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'jobAlerts', 'notificationSounds', 'selectedChime',
+          'showOnlineStatus', 'shareAnalytics', 'locationAccess',
+          'pushNotifications', 'smartMatchEngine', 'updatedAt'
+        ]) &&
+        data.jobAlerts is bool &&
+        data.notificationSounds is bool &&
+        data.selectedChime in ['match_alert', 'deal_chord', 'soft_ping'] &&
+        data.showOnlineStatus is bool &&
+        data.shareAnalytics is bool &&
+        data.locationAccess is bool &&
+        data.pushNotifications is bool &&
+        data.smartMatchEngine is bool &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidDeviceToken(data) {
+      return data.keys().hasAll(['token', 'platform', 'appId', 'enabled', 'lastSeenAt', 'createdAt']) &&
+        data.keys().hasOnly(['token', 'platform', 'appId', 'enabled', 'lastSeenAt', 'createdAt']) &&
+        isNonEmptyString(data.token, 10, 4096) &&
+        data.platform in ['web', 'android', 'ios'] &&
+        data.appId in ['style_expert', 'salon_partner'] &&
+        data.enabled is bool &&
+        data.lastSeenAt == request.time;
+    }
+
+    function isValidPrivateContactUpdate(data) {
+      return data.keys().hasAll(['phoneNumber', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'salonId', 'jobId', 'workerId', 'ownerName', 'phoneNumber', 'whatsappNumber', 'smsNumber', 'updatedAt']) &&
+        isValidE164Phone(data.phoneNumber) &&
+        (!('whatsappNumber' in data) || isValidE164Phone(data.whatsappNumber)) &&
+        (!('smsNumber' in data) || isValidE164Phone(data.smsNumber)) &&
+        isOptionalString(data, 'ownerName', 120) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidSavedJob(data, workerId) {
+      return data.keys().hasAll(['workerId', 'jobId', 'savedAt']) &&
+        data.keys().hasOnly(['workerId', 'jobId', 'savedAt']) &&
+        data.workerId == workerId &&
+        data.workerId == request.auth.uid &&
+        isValidId(data.jobId) &&
+        data.savedAt == request.time;
+    }
+
+    function isValidSavedSalon(data, workerId) {
+      return data.keys().hasAll(['workerId', 'salonId', 'ownerId', 'savedAt']) &&
+        data.keys().hasOnly(['workerId', 'salonId', 'ownerId', 'savedAt']) &&
+        data.workerId == workerId &&
+        data.workerId == request.auth.uid &&
+        isValidId(data.salonId) &&
+        isValidId(data.ownerId) &&
+        data.savedAt == request.time;
+    }
+
+    function isValidSalonUpdate(data) {
+      return data.keys().hasAll(['salonId', 'ownerId', 'salonName', 'ownerDisplayName', 'area', 'verifiedBusiness', 'activeJobsCount', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'salonId', 'ownerId', 'salonName', 'branchLabel', 'ownerDisplayName',
+          'area', 'areaNormalized', 'address', 'location', 'geohash',
+          'imageUrl', 'galleryUrls', 'workingHours', 'workingHoursLabel',
+          'services', 'about', 'verifiedBusiness', 'activeJobsCount',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyString(data.salonName, 2, 120) &&
+        isOptionalString(data, 'branchLabel', 100) &&
+        isNonEmptyString(data.ownerDisplayName, 2, 120) &&
+        isNonEmptyString(data.area, 2, 120) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'about', 1500) &&
+        (!('imageUrl' in data) || isValidSafeUrl(data.imageUrl)) &&
+        (!('location' in data) || isValidGeoPoint(data.location)) &&
+        (!('workingHours' in data) || isValidWorkingHours(data.workingHours)) &&
+        (!('galleryUrls' in data) || (data.galleryUrls is list && data.galleryUrls.size() <= 5 && (data.galleryUrls.size() == 0 || isValidSafeUrl(data.galleryUrls[0])))) &&
+        (!('services' in data) || isValidStringList(data.services, 40)) &&
+        data.status in ['active', 'paused', 'archived'] &&
+        data.updatedAt == request.time;
+    }
+
+    // ------------------------------------------------------------------------
+    // Connection Probe (read-only)
+    // ------------------------------------------------------------------------
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // 1. users & subcollections (UID-anchored identity)
+    // ------------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, delete: if false;
+      allow update: if isValidId(uid) && isOwner(uid) && isUserActive() &&
+        isValidUserUpdate(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().roles == existing().roles &&
+        incoming().phoneVerified == existing().phoneVerified &&
+        incoming().status == existing().status &&
+        incoming().unreadNotificationCount == existing().unreadNotificationCount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['activeApp', 'updatedAt']);
+
+      match /deviceTokens/{tokenId} {
+        allow get: if isValidId(uid) && isValidId(tokenId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(tokenId) && isOwner(uid) && isUserActive() &&
+          isValidDeviceToken(incoming()) && incoming().createdAt == request.time;
+        allow update: if isValidId(uid) && isValidId(tokenId) && isOwner(uid) && isUserActive() &&
+          isValidDeviceToken(incoming()) && incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['token', 'platform', 'appId', 'enabled', 'lastSeenAt']);
+        allow delete: if isValidId(uid) && isValidId(tokenId) && isOwner(uid);
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isValidId(uid) && isValidId(notificationId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if false;
+        allow delete: if isValidId(uid) && isValidId(notificationId) && isOwner(uid);
+        allow update: if isValidId(uid) && isValidId(notificationId) && isOwner(uid) &&
+          existing().read == false &&
+          incoming().read == true &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      }
+
+      match /history/{historyId} {
+        allow get: if isValidId(uid) && isValidId(historyId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. phoneRegistry (Server-Only)
+    // ------------------------------------------------------------------------
+    match /phoneRegistry/{phoneHash} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. workerProfiles (Owner-Private, partial onboarding drafts allowed)
+    //    Note: certifications[] and onboardingCompleted are written via
+    //    trusted Cloud Functions so workers can never spoof `verified: true`.
+    // ------------------------------------------------------------------------
+    match /workerProfiles/{workerId} {
+      allow get: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(workerId) && isOwner(workerId) && isUserActive() &&
+        isValidWorkerProfileCreate(incoming(), workerId);
+      allow update: if isValidId(workerId) && isOwner(workerId) && isUserActive() &&
+        isValidWorkerProfileUpdate(incoming(), workerId) &&
+        incoming().workerId == existing().workerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().availabilityActive == existing().availabilityActive &&
+        incoming().onboardingCompleted == existing().onboardingCompleted &&
+        incoming().certifications == existing().certifications &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'age', 'experienceYears', 'currentArea',
+          'photoUrl', 'photoStoragePath', 'skills',
+          'preferredJobTypes', 'openToUrgent', 'preferredHours',
+          'primaryLocation', 'primaryAddress', 'radiusKm',
+          'workZones', 'preferredAreas', 'onboardingStep',
+          'completedSteps', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // 4. workerDiscovery (Salon owners & self only; coarse fuzzing enforced)
+    // ------------------------------------------------------------------------
+    match /workerDiscovery/{workerId} {
+      allow get: if isValidId(workerId) && (
+        isOwner(workerId) ||
+        (isSalonOwnerRole() && existing().discoverable == true) ||
+        isAdmin()
+      );
+      allow list: if isSalonOwnerRole() && existing().discoverable == true;
+      allow create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // 5. workerPrivateContacts (Strict owner-only; cross-user reads via Cloud Fn)
+    // ------------------------------------------------------------------------
+    match /workerPrivateContacts/{workerId} {
+      allow get: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+      allow list, create, delete: if false;
+      allow update: if isValidId(workerId) && isOwner(workerId) && isUserActive() &&
+        isValidPrivateContactUpdate(incoming()) &&
+        incoming().phoneNumber == existing().phoneNumber &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['whatsappNumber', 'smsNumber', 'updatedAt']);
+    }
+
+    // ------------------------------------------------------------------------
+    // 6. workerSettings (Owner-private, explicit analytics consent)
+    // ------------------------------------------------------------------------
+    match /workerSettings/{workerId} {
+      allow get: if isValidId(workerId) && isOwner(workerId);
+      allow list: if false;
+      allow create, update: if isValidId(workerId) && isOwner(workerId) && isUserActive() &&
+        isValidWorkerSettings(incoming());
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // 7. salons, salonMembers, salonPrivateContacts (Multi-branch ready)
+    // ------------------------------------------------------------------------
+    match /salons/{salonId} {
+      allow get: if isValidId(salonId) && isUserActive() && (
+        existing().status == 'active' || existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isUserActive() && (
+        existing().status == 'active' || existing().ownerId == request.auth.uid
+      );
+      allow create, delete: if false;
+      allow update: if isValidId(salonId) &&
+        isUserActive() &&
+        existing().ownerId == request.auth.uid &&
+        isValidSalonUpdate(incoming()) &&
+        incoming().salonId == existing().salonId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().verifiedBusiness == existing().verifiedBusiness &&
+        incoming().activeJobsCount == existing().activeJobsCount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'salonName', 'branchLabel', 'ownerDisplayName',
+          'area', 'address', 'location', 'imageUrl', 'galleryUrls',
+          'workingHours', 'workingHoursLabel', 'services', 'about',
+          'status', 'updatedAt'
+        ]);
+    }
+
+    match /salonMembers/{memberId} {
+      allow get: if isValidId(memberId) && isUserActive() && (
+        existing().uid == request.auth.uid ||
+        get(/databases/$(database)/documents/salons/$(existing().salonId)).data.ownerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isUserActive() && (
+        existing().uid == request.auth.uid ||
+        get(/databases/$(database)/documents/salons/$(existing().salonId)).data.ownerId == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /salonPrivateContacts/{salonId} {
+      allow get: if isValidId(salonId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list, create, delete: if false;
+      allow update: if isValidId(salonId) && isUserActive() &&
+        existing().ownerId == request.auth.uid &&
+        isValidPrivateContactUpdate(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'phoneNumber', 'whatsappNumber', 'smsNumber', 'updatedAt']);
+    }
+
+    // ------------------------------------------------------------------------
+    // 8. jobs, jobInternal (Server-Only), jobPrivateContacts, jobCounters
+    // ------------------------------------------------------------------------
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId) && isUserActive() && (
+        existing().status == 'active' || existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isUserActive() && (
+        existing().status == 'active' || existing().ownerId == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /jobInternal/{jobId} {
+      allow read, write: if false;
+    }
+
+    match /jobPrivateContacts/{jobId} {
+      allow get: if isValidId(jobId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list, create, delete: if false;
+      allow update: if isValidId(jobId) && isUserActive() &&
+        existing().ownerId == request.auth.uid &&
+        isValidPrivateContactUpdate(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'phoneNumber', 'whatsappNumber', 'smsNumber', 'updatedAt']);
+    }
+
+    match /jobCounters/{jobId}/shards/{shardId} {
+      allow get, list: if isValidId(jobId) && isUserActive();
+      allow create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // 9. applications (Trusted backend mutations only)
+    // ------------------------------------------------------------------------
+    match /applications/{applicationId} {
+      allow get: if isValidId(applicationId) && isSignedIn() && (
+        existing().workerId == request.auth.uid ||
+        existing().ownerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().workerId == request.auth.uid ||
+        existing().ownerId == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // 10. contactAuthorizations (Server-issued grants only)
+    // ------------------------------------------------------------------------
+    match /contactAuthorizations/{grantId} {
+      allow get: if isValidId(grantId) && isSignedIn() && (
+        existing().workerId == request.auth.uid ||
+        existing().ownerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().workerId == request.auth.uid ||
+        existing().ownerId == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // 11. savedJobs (Worker-scoped bookmarks)
+    // ------------------------------------------------------------------------
+    match /savedJobs/{savedJobId} {
+      allow get: if isValidId(savedJobId) && isSignedIn() && existing().workerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().workerId == request.auth.uid;
+      allow create: if isValidId(savedJobId) && isUserActive() &&
+        isValidSavedJob(incoming(), request.auth.uid) &&
+        exists(/databases/$(database)/documents/jobs/$(incoming().jobId));
+      allow update: if false;
+      allow delete: if isValidId(savedJobId) && isSignedIn() && existing().workerId == request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------------
+    // 11b. savedSalons (Worker-scoped saved salon profiles)
+    // ------------------------------------------------------------------------
+    match /savedSalons/{savedSalonId} {
+      allow get: if isValidId(savedSalonId) && isSignedIn() && existing().workerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().workerId == request.auth.uid;
+      allow create: if isValidId(savedSalonId) && isUserActive() &&
+        isValidSavedSalon(incoming(), request.auth.uid) &&
+        exists(/databases/$(database)/documents/salons/$(incoming().salonId)) &&
+        get(/databases/$(database)/documents/salons/$(incoming().salonId)).data.ownerId == incoming().ownerId;
+      allow update: if false;
+      allow delete: if isValidId(savedSalonId) && isSignedIn() && existing().workerId == request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------------
+    // 12. contactLogs (Immutable audit trail — Server writes only)
+    // ------------------------------------------------------------------------
+    match /contactLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (
+        existing().workerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && existing().workerId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // 13. availabilityBroadcasts (One active per worker, coarse location)
+    // ------------------------------------------------------------------------
+    match /availabilityBroadcasts/{workerId} {
+      allow get: if isValidId(workerId) && isSignedIn() && (
+        isOwner(workerId) ||
+        (isSalonOwnerRole() && existing().status == 'active') ||
+        isAdmin()
+      );
+      allow list: if isSalonOwnerRole() && existing().status == 'active';
+      // All mutations go through trusted callables to keep workerProfiles & workerDiscovery in sync
+      allow create, update, delete: if false;
+
+      match /responses/{responseId} {
+        allow get: if isValidId(workerId) && isValidId(responseId) && isSignedIn() && (
+          isOwner(workerId) ||
+          (isSalonOwnerRole() && existing().ownerId == request.auth.uid) ||
+          isAdmin()
+        );
+        allow list: if isValidId(workerId) && isSignedIn() && (
+          isOwner(workerId) ||
+          (isSalonOwnerRole() && existing().ownerId == request.auth.uid)
+        );
+        allow create, update, delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // 14. skillsCatalog (Authenticated read-only reference catalog)
+    // ------------------------------------------------------------------------
+    match /skillsCatalog/{skillSlug} {
+      allow get: if isValidId(skillSlug) && isUserActive();
+      allow list: if isUserActive() && existing().active == true;
+      allow create, update, delete: if false;
+    }
+  }
+}

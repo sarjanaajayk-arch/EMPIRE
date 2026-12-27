@@ -1,0 +1,6 @@
+{
+  "name": "THE BEAST",
+  "description": "Owner-only salon workforce platform powered by Quick Hire workflows, live location setup, applicant tracking, and AI-assisted hiring briefs.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

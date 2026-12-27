@@ -1,0 +1,58 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isActiveUser() {
+      return isSignedIn() &&
+        firestore.exists(/databases/ai-studio-styleexpert-144e2380-0f1d-48f9-984c-dc185403d22b/documents/users/$(request.auth.uid)) &&
+        firestore.get(/databases/ai-studio-styleexpert-144e2380-0f1d-48f9-984c-dc185403d22b/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isValidImage(maxSizeBytes) {
+      return request.resource.contentType.matches('image/(jpeg|png|webp)') &&
+        request.resource.size > 0 &&
+        request.resource.size <= maxSizeBytes;
+    }
+
+    // Worker avatar (max 5 MB, matches existing Style Expert UI limit)
+    match /workers/{workerId}/avatar/{fileName} {
+      allow read: if isActiveUser();
+      allow write: if isActiveUser() &&
+        request.auth.uid == workerId &&
+        isValidImage(5 * 1024 * 1024);
+      allow delete: if isActiveUser() && request.auth.uid == workerId;
+    }
+
+    // Worker certifications (max 6 MB, matches existing Style Expert UI limit)
+    // Strictly owner-read; salon owners receive short-lived v4 signed URLs via getAuthorizedCertificateUrl.
+    match /workers/{workerId}/certifications/{fileName} {
+      allow read: if isActiveUser() && request.auth.uid == workerId;
+      allow write: if isActiveUser() &&
+        request.auth.uid == workerId &&
+        isValidImage(6 * 1024 * 1024);
+      allow delete: if isActiveUser() && request.auth.uid == workerId;
+    }
+
+    // Salon branch media (write/delete restricted to active salon owner in canonical DB)
+    // Active branch managers should upload via a future signed-URL backend callable.
+    match /salons/{salonId}/media/{fileName} {
+      allow read: if isActiveUser();
+      allow write: if isActiveUser() &&
+        firestore.exists(/databases/ai-studio-styleexpert-144e2380-0f1d-48f9-984c-dc185403d22b/documents/salons/$(salonId)) &&
+        firestore.get(/databases/ai-studio-styleexpert-144e2380-0f1d-48f9-984c-dc185403d22b/documents/salons/$(salonId)).data.ownerId == request.auth.uid &&
+        isValidImage(6 * 1024 * 1024);
+      allow delete: if isActiveUser() &&
+        firestore.exists(/databases/ai-studio-styleexpert-144e2380-0f1d-48f9-984c-dc185403d22b/documents/salons/$(salonId)) &&
+        firestore.get(/databases/ai-studio-styleexpert-144e2380-0f1d-48f9-984c-dc185403d22b/documents/salons/$(salonId)).data.ownerId == request.auth.uid;
+    }
+  }
+}

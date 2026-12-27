@@ -1,0 +1,814 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+
+    function isVerifiedOwner(ownerId) {
+      return isVerifiedUser() && request.auth.uid == ownerId;
+    }
+
+    function isStrBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isStrMax(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNumRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isStringListBounded(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isNonEmptyStringList(arr, maxLen) {
+      return arr is list && arr.size() >= 1 && arr.size() <= maxLen && arr[0] is string;
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidOwner(data, ownerId) {
+      return data.keys().hasAll(['ownerId', 'fullName', 'avatarData', 'role', 'onboardingComplete', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'fullName', 'avatarData', 'role', 'onboardingComplete', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == ownerId
+        && data.ownerId == request.auth.uid
+        && isStrBounded(data.fullName, 1, 80)
+        && isStrMax(data.avatarData, 250000)
+        && data.role == 'owner'
+        && data.onboardingComplete is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateContact(data, ownerId) {
+      return data.keys().hasAll(['ownerId', 'email', 'phoneNumber', 'phoneCountryCode', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'phoneNumber', 'phoneCountryCode', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == ownerId
+        && data.ownerId == request.auth.uid
+        && isStrMax(data.email, 160)
+        && isStrMax(data.phoneNumber, 24)
+        && data.phoneNumber.matches('^[0-9+\\-\\s]*$')
+        && isStrMax(data.phoneCountryCode, 8)
+        && data.phoneCountryCode.matches('^\\+[0-9]{1,5}$')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalon(data, ownerId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'address', 'latitude', 'longitude', 'locationMode',
+          'openHour', 'openMinute', 'openPeriod', 'closeHour', 'closeMinute', 'closePeriod',
+          'services', 'photoCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'address', 'latitude', 'longitude', 'locationMode',
+          'openHour', 'openMinute', 'openPeriod', 'closeHour', 'closeMinute', 'closePeriod',
+          'services', 'photoCount', 'activeQuickHirePostId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == ownerId
+        && data.ownerId == request.auth.uid
+        && isStrBounded(data.name, 1, 100)
+        && isStrBounded(data.address, 1, 280)
+        && isNumRange(data.latitude, -90, 90)
+        && isNumRange(data.longitude, -180, 180)
+        && data.locationMode in ['auto', 'manual']
+        && isStrBounded(data.openHour, 2, 2) && data.openHour.matches('^(0[1-9]|1[0-2])$')
+        && isStrBounded(data.openMinute, 2, 2) && data.openMinute.matches('^[0-5][0-9]$')
+        && data.openPeriod in ['AM', 'PM']
+        && isStrBounded(data.closeHour, 2, 2) && data.closeHour.matches('^(0[1-9]|1[0-2])$')
+        && isStrBounded(data.closeMinute, 2, 2) && data.closeMinute.matches('^[0-5][0-9]$')
+        && data.closePeriod in ['AM', 'PM']
+        && isStringListBounded(data.services, 30)
+        && isNumRange(data.photoCount, 0, 5)
+        && (!('activeQuickHirePostId' in data) || isStrMax(data.activeQuickHirePostId, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalonPhoto(data, ownerId, photoId) {
+      return data.keys().hasAll(['photoId', 'ownerId', 'label', 'dataUrl', 'orderIndex', 'createdAt'])
+        && data.keys().hasOnly(['photoId', 'ownerId', 'label', 'dataUrl', 'orderIndex', 'createdAt'])
+        && isValidId(data.photoId) && data.photoId == photoId
+        && isValidId(data.ownerId) && data.ownerId == ownerId && data.ownerId == request.auth.uid
+        && isStrMax(data.label, 60)
+        && isStrBounded(data.dataUrl, 1, 300000)
+        && isNumRange(data.orderIndex, 0, 4)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQuickHirePost(data, postId) {
+      return data.keys().hasAll([
+          'postId', 'ownerId', 'salonId', 'salonName', 'hireType', 'workerCount',
+          'skills', 'radiusKm', 'minExperienceYears', 'shiftStart', 'shiftEnd',
+          'startDate', 'endDate', 'status', 'applicantsCount', 'callsCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'postId', 'ownerId', 'salonId', 'salonName', 'hireType', 'workerCount',
+          'skills', 'radiusKm', 'minExperienceYears', 'maxExperienceYears',
+          'shiftStart', 'shiftEnd', 'minAge', 'maxAge',
+          'startDate', 'endDate', 'status', 'cancelledAt', 'cancellationReason',
+          'replacedByPostId', 'applicantsCount', 'callsCount',
+          'aiSummary', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.postId) && data.postId == postId
+        && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && isValidId(data.salonId) && data.salonId == request.auth.uid
+        && isStrBounded(data.salonName, 1, 100)
+        && data.hireType == 'temporary'
+        && isNumRange(data.workerCount, 1, 10)
+        && isNonEmptyStringList(data.skills, 15)
+        && isNumRange(data.radiusKm, 1, 10)
+        && isNumRange(data.minExperienceYears, 0, 40)
+        && (!('maxExperienceYears' in data) || isNumRange(data.maxExperienceYears, 0, 40))
+        && isStrMax(data.shiftStart, 10)
+        && isStrMax(data.shiftEnd, 10)
+        && (!('minAge' in data) || isNumRange(data.minAge, 18, 70))
+        && (!('maxAge' in data) || isNumRange(data.maxAge, 18, 70))
+        && isStrMax(data.startDate, 20)
+        && isStrMax(data.endDate, 20)
+        && data.status in ['active', 'paused', 'filled', 'deactivated', 'cancelled']
+        && (!('cancelledAt' in data) || data.cancelledAt is timestamp)
+        && (!('cancellationReason' in data) || data.cancellationReason in ['replaced_by_new_post', 'owner_cancelled', 'expired'])
+        && (!('replacedByPostId' in data) || isValidId(data.replacedByPostId))
+        && isNumRange(data.applicantsCount, 0, 10000)
+        && isNumRange(data.callsCount, 0, 10000)
+        && (!('aiSummary' in data) || isStrMax(data.aiSummary, 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isPrevQuickHireCancelled(prevId, newPostId) {
+      let prevPath = /databases/$(database)/documents/quickHirePosts/$(prevId);
+      return prevId == ''
+        || prevId == newPostId
+        || !exists(prevPath)
+        || !(get(prevPath).data.status in ['active', 'paused'])
+        || (
+          getAfter(prevPath).data.status == 'cancelled'
+          && getAfter(prevPath).data.cancellationReason == 'replaced_by_new_post'
+          && getAfter(prevPath).data.replacedByPostId == newPostId
+          && getAfter(prevPath).data.cancelledAt == request.time
+        );
+    }
+
+    function ownerPreviousQuickHireCancelled(ownerId, newPostId) {
+      let salonPath = /databases/$(database)/documents/salons/$(ownerId);
+      return !exists(salonPath)
+        || !('activeQuickHirePostId' in get(salonPath).data)
+        || isPrevQuickHireCancelled(get(salonPath).data.activeQuickHirePostId, newPostId);
+    }
+
+    function isSalonActivePostPointerValid(data) {
+      return !('activeQuickHirePostId' in data)
+        || data.activeQuickHirePostId == ''
+        || (
+          isValidId(data.activeQuickHirePostId)
+          && getAfter(/databases/$(database)/documents/quickHirePosts/$(data.activeQuickHirePostId)).data.ownerId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/quickHirePosts/$(data.activeQuickHirePostId)).data.status in ['active', 'paused']
+        );
+    }
+
+    function isQuickHireOpenForApplicants(postId, ownerId) {
+      let salonPath = /databases/$(database)/documents/salons/$(ownerId);
+      return get(/databases/$(database)/documents/quickHirePosts/$(postId)).data.status in ['active', 'paused']
+        && (
+          !exists(salonPath)
+          || !('activeQuickHirePostId' in get(salonPath).data)
+          || get(salonPath).data.activeQuickHirePostId == ''
+          || get(salonPath).data.activeQuickHirePostId == postId
+        );
+    }
+
+    function isValidApplicant(data, postId, applicantId) {
+      return data.keys().hasAll([
+          'applicantId', 'postId', 'ownerId', 'workerName', 'skills',
+          'experienceYears', 'distanceKm', 'phone', 'availabilityNote',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'applicantId', 'postId', 'ownerId', 'workerName', 'skills',
+          'experienceYears', 'distanceKm', 'phone', 'availabilityNote',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.applicantId) && data.applicantId == applicantId
+        && isValidId(data.postId) && data.postId == postId
+        && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && isStrBounded(data.workerName, 1, 80)
+        && isNonEmptyStringList(data.skills, 15)
+        && isNumRange(data.experienceYears, 0, 40)
+        && isNumRange(data.distanceKm, 0, 100)
+        && isStrMax(data.phone, 24)
+        && isStrMax(data.availabilityNote, 200)
+        && data.status in ['new', 'shortlisted', 'called', 'hired', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedWorker(data, ownerId, savedId) {
+      return data.keys().hasAll([
+          'savedId', 'ownerId', 'workerName', 'primarySkills',
+          'experienceYears', 'distanceKm', 'phone', 'notes', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'savedId', 'ownerId', 'workerName', 'primarySkills',
+          'experienceYears', 'distanceKm', 'phone', 'notes', 'createdAt'
+        ])
+        && isValidId(data.savedId) && data.savedId == savedId
+        && isValidId(data.ownerId) && data.ownerId == ownerId && data.ownerId == request.auth.uid
+        && isStrBounded(data.workerName, 1, 80)
+        && isStringListBounded(data.primarySkills, 15)
+        && isNumRange(data.experienceYears, 0, 40)
+        && isNumRange(data.distanceKm, 0, 100)
+        && isStrMax(data.phone, 24)
+        && isStrMax(data.notes, 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCallLog(data, ownerId, callId) {
+      return data.keys().hasAll([
+          'callId', 'ownerId', 'postId', 'workerName', 'phone', 'outcome', 'notes', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'callId', 'ownerId', 'postId', 'workerName', 'phone', 'outcome', 'notes', 'createdAt'
+        ])
+        && isValidId(data.callId) && data.callId == callId
+        && isValidId(data.ownerId) && data.ownerId == ownerId && data.ownerId == request.auth.uid
+        && isStrMax(data.postId, 128)
+        && isStrBounded(data.workerName, 1, 80)
+        && isStrBounded(data.phone, 1, 24)
+        && data.outcome in ['connected', 'no_answer', 'scheduled', 'hired']
+        && isStrMax(data.notes, 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditEntry(data, ownerId, archiveId) {
+      return data.keys().hasAll([
+          'archiveId', 'ownerId', 'action', 'entityType', 'entityId',
+          'summary', 'snapshotSkills', 'snapshotRadiusKm', 'snapshotDates', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'archiveId', 'ownerId', 'action', 'entityType', 'entityId',
+          'summary', 'snapshotSkills', 'snapshotRadiusKm', 'snapshotDates', 'createdAt'
+        ])
+        && isValidId(data.archiveId) && data.archiveId == archiveId
+        && isValidId(data.ownerId) && data.ownerId == ownerId && data.ownerId == request.auth.uid
+        && data.action in ['created', 'replaced', 'deactivated', 'deleted', 'filled', 'paused', 'hired']
+        && isStrBounded(data.entityType, 1, 40)
+        && isStrMax(data.entityId, 128)
+        && isStrBounded(data.summary, 1, 280)
+        && isStringListBounded(data.snapshotSkills, 15)
+        && isNumRange(data.snapshotRadiusKm, 0, 100)
+        && isStrMax(data.snapshotDates, 60)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data, ownerId, notifId) {
+      return data.keys().hasAll(['notifId', 'ownerId', 'title', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['notifId', 'ownerId', 'title', 'message', 'read', 'createdAt'])
+        && isValidId(data.notifId) && data.notifId == notifId
+        && isValidId(data.ownerId) && data.ownerId == ownerId && data.ownerId == request.auth.uid
+        && isStrBounded(data.title, 1, 80)
+        && isStrBounded(data.message, 1, 240)
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data, ownerId) {
+      return data.keys().hasAll([
+          'ownerId', 'defaultRadiusKm', 'defaultShiftStart', 'defaultShiftEnd',
+          'defaultSkills', 'autoArchiveReplaced', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'defaultRadiusKm', 'defaultShiftStart', 'defaultShiftEnd',
+          'defaultSkills', 'autoArchiveReplaced', 'updatedAt'
+        ])
+        && isValidId(data.ownerId) && data.ownerId == ownerId && data.ownerId == request.auth.uid
+        && isNumRange(data.defaultRadiusKm, 1, 10)
+        && isStrMax(data.defaultShiftStart, 10)
+        && isStrMax(data.defaultShiftEnd, 10)
+        && isNonEmptyStringList(data.defaultSkills, 15)
+        && data.autoArchiveReplaced is bool
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Owners & Private Subcollections ----------
+    match /owners/{ownerId} {
+      allow get: if isValidId(ownerId) && isOwner(ownerId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(ownerId)
+        && isValidId(ownerId)
+        && isValidOwner(incoming(), ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(ownerId)
+        && isValidId(ownerId)
+        && isValidOwner(incoming(), ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'avatarData', 'onboardingComplete', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(ownerId) && isValidId(docId) && isOwner(ownerId);
+        allow list: if false;
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId)
+          && docId == 'contact'
+          && isValidPrivateContact(incoming(), ownerId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId)
+          && docId == 'contact'
+          && isValidPrivateContact(incoming(), ownerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phoneNumber', 'phoneCountryCode', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /savedWorkers/{savedId} {
+        allow get: if isValidId(ownerId) && isValidId(savedId) && isOwner(ownerId);
+        allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && isValidId(savedId)
+          && isValidSavedWorker(incoming(), ownerId, savedId)
+          && incoming().createdAt == request.time;
+        allow update: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && isValidId(savedId)
+          && isValidSavedWorker(incoming(), ownerId, savedId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().savedId == existing().savedId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['workerName', 'primarySkills', 'experienceYears', 'distanceKm', 'phone', 'notes']);
+        allow delete: if isVerifiedOwner(ownerId) && isValidId(ownerId) && isValidId(savedId);
+      }
+
+      match /callLogs/{callId} {
+        allow get: if isValidId(ownerId) && isValidId(callId) && isOwner(ownerId);
+        allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && isValidId(callId)
+          && isValidCallLog(incoming(), ownerId, callId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /auditArchive/{archiveId} {
+        allow get: if isValidId(ownerId) && isValidId(archiveId) && isOwner(ownerId);
+        allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && isValidId(archiveId)
+          && isValidAuditEntry(incoming(), ownerId, archiveId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /notifications/{notifId} {
+        allow get: if isValidId(ownerId) && isValidId(notifId) && isOwner(ownerId);
+        allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && isValidId(notifId)
+          && isValidNotification(incoming(), ownerId, notifId)
+          && incoming().createdAt == request.time;
+        allow update: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && isValidId(notifId)
+          && isValidNotification(incoming(), ownerId, notifId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().notifId == existing().notifId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isVerifiedOwner(ownerId) && isValidId(ownerId) && isValidId(notifId);
+      }
+
+      match /settings/{docId} {
+        allow get: if isValidId(ownerId) && isValidId(docId) && isOwner(ownerId);
+        allow list: if false;
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && docId == 'preferences'
+          && isValidSettings(incoming(), ownerId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && docId == 'preferences'
+          && isValidSettings(incoming(), ownerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['defaultRadiusKm', 'defaultShiftStart', 'defaultShiftEnd', 'defaultSkills', 'autoArchiveReplaced', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // ---------- Salons & Gallery Photos ----------
+    match /salons/{ownerId} {
+      allow get: if isValidId(ownerId) && isOwner(ownerId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(ownerId)
+        && isValidId(ownerId)
+        && isValidSalon(incoming(), ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isSalonActivePostPointerValid(incoming());
+      allow update: if isVerifiedOwner(ownerId)
+        && isValidId(ownerId)
+        && isValidSalon(incoming(), ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'address', 'latitude', 'longitude', 'locationMode',
+          'openHour', 'openMinute', 'openPeriod', 'closeHour', 'closeMinute', 'closePeriod',
+          'services', 'photoCount', 'activeQuickHirePostId', 'updatedAt'
+        ])
+        && (
+          !incoming().diff(existing()).affectedKeys().hasAny(['activeQuickHirePostId'])
+          || isSalonActivePostPointerValid(incoming())
+        );
+      allow delete: if false;
+
+      match /photos/{photoId} {
+        allow get: if isValidId(ownerId) && isValidId(photoId) && isOwner(ownerId);
+        allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && isValidId(photoId)
+          && isValidSalonPhoto(incoming(), ownerId, photoId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/salons/$(ownerId));
+        allow update: if isVerifiedOwner(ownerId)
+          && isValidId(ownerId) && isValidId(photoId)
+          && isValidSalonPhoto(incoming(), ownerId, photoId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().photoId == existing().photoId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'orderIndex']);
+        allow delete: if isVerifiedOwner(ownerId) && isValidId(ownerId) && isValidId(photoId);
+      }
+    }
+
+    // ---------- Quick Hire Posts & Applicants ----------
+    match /quickHirePosts/{postId} {
+      allow get: if isValidId(postId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidQuickHirePost(incoming(), postId)
+        && incoming().status == 'active'
+        && incoming().applicantsCount == 0
+        && incoming().callsCount == 0
+        && !('cancelledAt' in incoming())
+        && !('cancellationReason' in incoming())
+        && !('replacedByPostId' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/salons/$(request.auth.uid))
+        // Strict One Active Post Per Owner: atomic lock pointer + previous active post cancelled
+        && getAfter(/databases/$(database)/documents/salons/$(request.auth.uid)).data.activeQuickHirePostId == postId
+        && ownerPreviousQuickHireCancelled(request.auth.uid, postId);
+      allow update: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidQuickHirePost(incoming(), postId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().postId == existing().postId
+        && incoming().salonId == existing().salonId
+        && incoming().hireType == existing().hireType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && !(existing().status in ['deactivated', 'filled', 'cancelled'])
+        && (
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+            'salonName', 'workerCount', 'skills', 'radiusKm', 'minExperienceYears',
+            'maxExperienceYears', 'shiftStart', 'shiftEnd', 'minAge', 'maxAge',
+            'startDate', 'endDate', 'aiSummary', 'updatedAt'
+          ]))
+          || (
+            incoming().status == 'cancelled'
+            && incoming().cancelledAt == request.time
+            && incoming().cancellationReason in ['replaced_by_new_post', 'owner_cancelled', 'expired']
+            && (
+              incoming().cancellationReason != 'replaced_by_new_post'
+              || (
+                'replacedByPostId' in incoming()
+                && incoming().replacedByPostId != postId
+                && getAfter(/databases/$(database)/documents/salons/$(request.auth.uid)).data.activeQuickHirePostId == incoming().replacedByPostId
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancelledAt', 'cancellationReason', 'replacedByPostId', 'updatedAt'
+            ])
+          )
+          || (
+            incoming().status in ['active', 'paused', 'filled', 'deactivated']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['applicantsCount', 'updatedAt']))
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['callsCount', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(postId)
+        && existing().ownerId == request.auth.uid;
+
+      match /applicants/{applicantId} {
+        allow get: if isValidId(postId) && isValidId(applicantId)
+          && isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/quickHirePosts/$(postId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(postId) && isValidId(applicantId)
+          && isValidApplicant(incoming(), postId, applicantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/quickHirePosts/$(postId)).data.ownerId == request.auth.uid
+          && isQuickHireOpenForApplicants(postId, request.auth.uid);
+        allow update: if isVerifiedUser()
+          && isValidId(postId) && isValidId(applicantId)
+          && isValidApplicant(incoming(), postId, applicantId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().postId == existing().postId
+          && incoming().applicantId == existing().applicantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/quickHirePosts/$(postId)).data.ownerId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'availabilityNote', 'updatedAt']);
+        allow delete: if isVerifiedUser()
+          && isValidId(postId) && isValidId(applicantId)
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/quickHirePosts/$(postId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    function isValidAvailableWorker(data, workerId) {
+      return data.keys().hasAll([
+          'workerId', 'fullName', 'photoUrl', 'skills', 'preferredAreas',
+          'experienceYears', 'distanceKm', 'phone', 'availabilityStatus',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workerId', 'fullName', 'photoUrl', 'skills', 'preferredAreas',
+          'experienceYears', 'distanceKm', 'phone', 'availabilityStatus',
+          'activeAvailabilityPostId', 'activeAvailabilitySummary',
+          'activeAvailabilityUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.workerId) && data.workerId == workerId && data.workerId == request.auth.uid
+        && isStrBounded(data.fullName, 1, 80)
+        && isStrMax(data.photoUrl, 300000)
+        && isStringListBounded(data.skills, 15)
+        && isStringListBounded(data.preferredAreas, 10)
+        && isNumRange(data.experienceYears, 0, 40)
+        && isNumRange(data.distanceKm, 0, 100)
+        && isStrMax(data.phone, 24)
+        && data.phone.matches('^[0-9+\\-\\s]*$')
+        && data.availabilityStatus in ['available', 'busy']
+        && (!('activeAvailabilityPostId' in data) || isStrMax(data.activeAvailabilityPostId, 128))
+        && (!('activeAvailabilitySummary' in data) || isStrMax(data.activeAvailabilitySummary, 240))
+        && (!('activeAvailabilityUpdatedAt' in data) || data.activeAvailabilityUpdatedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkerAvailabilityPost(data, postId) {
+      return data.keys().hasAll([
+          'postId', 'workerId', 'fullName', 'skills', 'preferredAreas',
+          'shiftStart', 'shiftEnd', 'availableDate', 'endDate', 'note',
+          'status', 'responsesCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'postId', 'workerId', 'fullName', 'skills', 'preferredAreas',
+          'shiftStart', 'shiftEnd', 'availableDate', 'endDate', 'note',
+          'status', 'cancelledAt', 'cancellationReason', 'replacedByPostId',
+          'responsesCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.postId) && data.postId == postId
+        && isValidId(data.workerId)
+        && isStrBounded(data.fullName, 1, 80)
+        && isNonEmptyStringList(data.skills, 15)
+        && isStringListBounded(data.preferredAreas, 10)
+        && isStrMax(data.shiftStart, 10)
+        && isStrMax(data.shiftEnd, 10)
+        && isStrMax(data.availableDate, 20)
+        && isStrMax(data.endDate, 20)
+        && isStrMax(data.note, 280)
+        && data.status in ['active', 'cancelled', 'closed']
+        && (!('cancelledAt' in data) || data.cancelledAt is timestamp)
+        && (!('cancellationReason' in data) || data.cancellationReason in ['replaced_by_new_post', 'worker_cancelled'])
+        && (!('replacedByPostId' in data) || isValidId(data.replacedByPostId))
+        && isNumRange(data.responsesCount, 0, 10000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAvailabilityResponse(data, postId, responseId) {
+      return data.keys().hasAll([
+          'responseId', 'postId', 'workerId', 'ownerId', 'salonName',
+          'message', 'responseType', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'responseId', 'postId', 'workerId', 'ownerId', 'salonName',
+          'message', 'responseType', 'status', 'createdAt'
+        ])
+        && isValidId(data.responseId) && data.responseId == responseId
+        && isValidId(data.postId) && data.postId == postId
+        && isValidId(data.workerId)
+        && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && isStrBounded(data.salonName, 1, 100)
+        && isStrBounded(data.message, 1, 280)
+        && data.responseType in ['call_request', 'shift_offer', 'message']
+        && data.status in ['sent', 'accepted', 'declined']
+        && data.createdAt is timestamp;
+    }
+
+    function isPrevPostCancelled(prevId, newPostId) {
+      let prevPath = /databases/$(database)/documents/workerAvailabilityPosts/$(prevId);
+      return prevId == ''
+        || prevId == newPostId
+        || !exists(prevPath)
+        || get(prevPath).data.status != 'active'
+        || (
+          getAfter(prevPath).data.status == 'cancelled'
+          && getAfter(prevPath).data.cancellationReason == 'replaced_by_new_post'
+          && getAfter(prevPath).data.replacedByPostId == newPostId
+          && getAfter(prevPath).data.cancelledAt == request.time
+        );
+    }
+
+    function workerPreviousPostIsCancelled(workerId, newPostId) {
+      let workerPath = /databases/$(database)/documents/availableWorkers/$(workerId);
+      return !exists(workerPath)
+        || !('activeAvailabilityPostId' in get(workerPath).data)
+        || isPrevPostCancelled(get(workerPath).data.activeAvailabilityPostId, newPostId);
+    }
+
+    // ---------- Available / Free Salon Professionals (Discovery & Single-Active Pointer) ----------
+    match /availableWorkers/{workerId} {
+      allow get: if isValidId(workerId)
+        && (isOwner(workerId) || (isVerifiedUser() && existing().availabilityStatus == 'available'));
+      allow list: if isVerifiedUser()
+        && existing().availabilityStatus == 'available';
+      allow create: if isVerifiedOwner(workerId)
+        && isValidId(workerId)
+        && isValidAvailableWorker(incoming(), workerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          !('activeAvailabilityPostId' in incoming())
+          || incoming().activeAvailabilityPostId == ''
+          || (
+            isValidId(incoming().activeAvailabilityPostId)
+            && getAfter(/databases/$(database)/documents/workerAvailabilityPosts/$(incoming().activeAvailabilityPostId)).data.workerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/workerAvailabilityPosts/$(incoming().activeAvailabilityPostId)).data.status == 'active'
+          )
+        );
+      allow update: if isVerifiedOwner(workerId)
+        && isValidId(workerId)
+        && isValidAvailableWorker(incoming(), workerId)
+        && incoming().workerId == existing().workerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          !('activeAvailabilityPostId' in incoming())
+          || incoming().activeAvailabilityPostId == ''
+          || (
+            isValidId(incoming().activeAvailabilityPostId)
+            && getAfter(/databases/$(database)/documents/workerAvailabilityPosts/$(incoming().activeAvailabilityPostId)).data.workerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/workerAvailabilityPosts/$(incoming().activeAvailabilityPostId)).data.status == 'active'
+          )
+        );
+      allow delete: if false;
+    }
+
+    // ---------- Worker Availability Posts (Strict One Active Post Per Worker) ----------
+    match /workerAvailabilityPosts/{postId} {
+      allow get: if isValidId(postId)
+        && isSignedIn()
+        && (
+          existing().workerId == request.auth.uid
+          || (isVerifiedUser() && existing().status == 'active')
+        );
+      allow list: if isSignedIn()
+        && (
+          existing().workerId == request.auth.uid
+          || (isVerifiedUser() && existing().status == 'active')
+        );
+      allow create: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidWorkerAvailabilityPost(incoming(), postId)
+        && incoming().workerId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().responsesCount == 0
+        && !('cancelledAt' in incoming())
+        && !('cancellationReason' in incoming())
+        && !('replacedByPostId' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        // Atomic lock proof: discovery pointer must reference this new post
+        && getAfter(/databases/$(database)/documents/availableWorkers/$(request.auth.uid)).data.activeAvailabilityPostId == postId
+        // Atomic replacement proof: any previous active post must be cancelled in the same transaction
+        && workerPreviousPostIsCancelled(request.auth.uid, postId);
+      allow update: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidWorkerAvailabilityPost(incoming(), postId)
+        && incoming().postId == existing().postId
+        && incoming().workerId == existing().workerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'active'
+        && (
+          // Worker cancelling or closing their own active post (cannot reactivate cancelled history)
+          (
+            existing().workerId == request.auth.uid
+            && incoming().status in ['cancelled', 'closed']
+            && (
+              incoming().status == 'closed'
+              || (
+                incoming().cancelledAt == request.time
+                && incoming().cancellationReason in ['replaced_by_new_post', 'worker_cancelled']
+                && (
+                  incoming().cancellationReason == 'worker_cancelled'
+                  || (
+                    'replacedByPostId' in incoming()
+                    && incoming().replacedByPostId != postId
+                    && getAfter(/databases/$(database)/documents/availableWorkers/$(request.auth.uid)).data.activeAvailabilityPostId == incoming().replacedByPostId
+                  )
+                )
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancelledAt', 'cancellationReason', 'replacedByPostId', 'updatedAt'
+            ])
+          )
+          // Verified owner incrementing responsesCount only while post is actively pointed to by discovery doc
+          || (
+            incoming().status == existing().status
+            && incoming().responsesCount == existing().responsesCount + 1
+            && get(/databases/$(database)/documents/availableWorkers/$(existing().workerId)).data.availabilityStatus == 'available'
+            && get(/databases/$(database)/documents/availableWorkers/$(existing().workerId)).data.activeAvailabilityPostId == postId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['responsesCount', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+
+      match /responses/{responseId} {
+        allow get: if isValidId(postId) && isValidId(responseId)
+          && isSignedIn()
+          && (
+            existing().ownerId == request.auth.uid
+            || existing().workerId == request.auth.uid
+          );
+        allow list: if isSignedIn()
+          && (
+            existing().ownerId == request.auth.uid
+            || existing().workerId == request.auth.uid
+          );
+        allow create: if isVerifiedUser()
+          && isValidId(postId) && isValidId(responseId)
+          && isValidAvailabilityResponse(incoming(), postId, responseId)
+          && incoming().status == 'sent'
+          && incoming().createdAt == request.time
+          // Strictly forbid responding to cancelled/closed or replaced posts
+          && get(/databases/$(database)/documents/workerAvailabilityPosts/$(postId)).data.status == 'active'
+          && get(/databases/$(database)/documents/workerAvailabilityPosts/$(postId)).data.workerId == incoming().workerId
+          && get(/databases/$(database)/documents/availableWorkers/$(incoming().workerId)).data.availabilityStatus == 'available'
+          && get(/databases/$(database)/documents/availableWorkers/$(incoming().workerId)).data.activeAvailabilityPostId == postId;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

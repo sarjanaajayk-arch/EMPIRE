@@ -1,0 +1,6 @@
+{
+  "name": "Style Expert",
+  "description": "Standalone worker-side salon workforce marketplace connecting beauty professionals with nearby salons.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
